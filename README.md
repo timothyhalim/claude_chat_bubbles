@@ -7,11 +7,11 @@ Needs Windows, Windows Terminal and Claude Code.
 ## Install
 
 ```
-claude plugin marketplace add OWNER/claude-bubbles
+claude plugin marketplace add timothyhalim/claude_chat_bubbles
 claude plugin install bubbles@claude-bubbles
 ```
 
-Replace `OWNER` with the GitHub account that hosts this repo. The bubbles open with your next Claude Code session. `/bubbles:start` opens them by hand.
+The bubbles open with your next Claude Code session. `/bubbles:start` opens them by hand.
 
 ## Use
 
