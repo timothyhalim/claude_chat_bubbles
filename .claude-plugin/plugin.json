@@ -1,0 +1,16 @@
+{
+  "name": "bubbles",
+  "description": "Floating desktop bubbles that show which Claude Code sessions are working, finished or need you (Windows)",
+  "author": {
+    "name": "Timothy Halim"
+  },
+  "license": "MIT",
+  "userConfig": {
+    "auto_start": {
+      "type": "boolean",
+      "title": "Open automatically",
+      "description": "Open the bubbles when a Claude Code session starts, if they are not open yet",
+      "default": true
+    }
+  }
+}

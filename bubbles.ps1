@@ -113,6 +113,8 @@ Add-Type -Namespace CB -Name Win -MemberDefinition @'
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'claude-bubbles', [ref]$created)
 if (-not $created) { return }
+# When a Claude session starts this app, its session id and tokens must not reach the sessions opened from here.
+Get-ChildItem env:CLAUDE* | Where-Object { -not [Environment]::GetEnvironmentVariable($_.Name, 'User') -and -not [Environment]::GetEnvironmentVariable($_.Name, 'Machine') } | Remove-Item
 
 $claude = (Get-Command claude -CommandType Application | Select-Object -First 1).Source
 $wtClass = 'CASCADIA_HOSTING_WINDOW_CLASS'

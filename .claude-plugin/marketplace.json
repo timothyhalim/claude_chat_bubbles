@@ -1,0 +1,12 @@
+{
+  "name": "claude-bubbles",
+  "description": "Floating desktop bubbles for Claude Code sessions",
+  "owner": { "name": "Timothy Halim" },
+  "plugins": [
+    {
+      "name": "bubbles",
+      "source": "./",
+      "description": "Floating desktop bubbles that show which Claude Code sessions are working, finished or need you (Windows)"
+    }
+  ]
+}

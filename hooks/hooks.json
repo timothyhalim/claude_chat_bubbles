@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "if ($env:CLAUDE_PLUGIN_OPTION_AUTO_START -ne 'false') { Start-Process conhost.exe -WorkingDirectory $HOME -ArgumentList \"--headless powershell.exe -NoProfile -Sta -ExecutionPolicy Bypass -File `\"$env:CLAUDE_PLUGIN_ROOT\\bubbles.ps1`\"\" }"
+          }
+        ]
+      }
+    ]
+  }
+}
