@@ -2,6 +2,8 @@
 
 Floating desktop bubbles for your Claude Code sessions, one bubble each. See which session is working, finished or needs you, and click to open it.
 
+![A chat window next to the strip of session bubbles](screenshot.png)
+
 Needs Windows, Windows Terminal and Claude Code.
 
 ## Install
