@@ -301,21 +301,16 @@ function New-Bubble($text, $fill, $label, $state, $tag, $isUnread) {
         if ($isUnread) { $ring.Stroke = $color }
     }
     if ($tag -and (Test-Finished $tag)) {
-        # Hovering a finished bubble turns its corner into a close button; leaving puts the tick back.
+        # Hovering a finished bubble turns its corner into a grey close button, red once the pointer is on it.
         $badge.Tag = @{ session = $tag; color = $badge.Background }
         $badge.ToolTip = 'Close session'
-        $g.Add_MouseEnter({
-            param($bubble)
-            $b = $bubble.FindName('Badge')
-            $b.Background = '#E5484D'
-            $bubble.FindName('BadgeText').Text = [string][char]0x00D7
-        })
-        $g.Add_MouseLeave({
-            param($bubble)
-            $b = $bubble.FindName('Badge')
-            $b.Background = $b.Tag.color
-            $bubble.FindName('BadgeText').Text = [string][char]0x2713
-        })
+        $paint = {
+            param($el)   # the bubble or its badge
+            $b = $el.FindName('Badge')
+            $b.Background = if ($b.IsMouseOver) { '#E5484D' } elseif ($b.Parent.IsMouseOver) { '#6B7280' } else { $b.Tag.color }
+            $el.FindName('BadgeText').Text = [string][char]$(if ($b.Parent.IsMouseOver) { 0x00D7 } else { 0x2713 })
+        }
+        foreach ($el in $g, $badge) { $el.Add_MouseEnter($paint); $el.Add_MouseLeave($paint) }
         $badge.Add_MouseLeftButtonDown({
             param($b, $e)
             $e.Handled = $true   # or the bubble underneath would open the chat
