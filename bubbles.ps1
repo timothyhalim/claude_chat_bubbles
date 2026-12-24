@@ -46,8 +46,15 @@ function Get-Initials($name) {
     $w = @([regex]::Matches($name, '[\p{L}\p{N}]+') | Select-Object -First 2 | ForEach-Object { $_.Value.Substring(0, 1).ToUpper() })
     if ($w) { -join $w } else { '?' }
 }
+# Left and top of the strip when locked to a corner of the work area.
+function Get-CornerPosition($corner, $area, $w, $h) {
+    $gap = 8
+    if ($corner -like '*left') { $area.Left + $gap } else { $area.Right - $w - $gap }
+    if ($corner -like 'Top*') { $area.Top + $gap } else { $area.Bottom - $h - $gap }
+}
 
 if ($Test) {
+    $area = @{ Left = 0; Top = 0; Right = 1000; Bottom = 800 }
     $cases = @(
         @((Get-BubbleState @{status = 'waiting'; state = 'blocked' }), 'needs'),
         @((Get-BubbleState @{status = 'busy'; state = 'blocked' }), 'working'),
@@ -86,6 +93,10 @@ if ($Test) {
         @((Test-Unread $false 'idle' $null $false $false), $false),
         @((Test-Unread $true 'working' $null $false $false), $false),
         @((Test-Unread $false 'needs' $null $false $true), $true),
+        @(((Get-CornerPosition 'Top left' $area 66 300) -join ','), '8,8'),
+        @(((Get-CornerPosition 'Top right' $area 66 300) -join ','), '926,8'),
+        @(((Get-CornerPosition 'Bottom left' $area 300 66) -join ','), '8,726'),
+        @(((Get-CornerPosition 'Bottom right' $area 300 66) -join ','), '692,726'),
         @((Get-Initials 'hello-world'), 'HW'),
         @((Get-Initials '...'), '?')
     )
@@ -172,6 +183,13 @@ function Set-PanePosition($h) {
     $w = [int][Math]::Min(900, $a.Width * 0.6); $ht = [int]($a.Height * 0.8)
     $x = if ($r.L - $w -ge $a.Left) { $r.L - $w } else { $r.R }
     $y = [Math]::Max($a.Top, [Math]::Min($r.T, $a.Bottom - $ht))
+    if ($script:direction -eq 'Horizontal') {
+        # Beside a wide strip there is no room, so go below or above it, whichever has more.
+        $above = $r.T - $a.Top; $below = $a.Bottom - $r.B
+        $ht = [Math]::Min($ht, [Math]::Max($above, $below))
+        $x = [Math]::Max($a.Left, [Math]::Min($r.L, $a.Right - $w))
+        $y = if ($below -ge $above) { $r.B } else { $r.T - $ht }
+    }
     [void][CB.Win]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, $w, $ht, 0x44)
     [void][CB.Win]::SetForegroundWindow($h)
 }
@@ -319,9 +337,11 @@ function New-Bubble($text, $fill, $label, $state, $tag, $isUnread) {
     }
     $g.Add_MouseLeftButtonDown({
         param($bubble)
-        $x0 = $window.Left; $y0 = $window.Top
-        try { $window.DragMove() } catch [InvalidOperationException] { }  # button already released on a fast click
-        if ([Math]::Abs($window.Left - $x0) + [Math]::Abs($window.Top - $y0) -gt 4) { return }
+        if ($script:corner -eq 'Off') {
+            $x0 = $window.Left; $y0 = $window.Top
+            try { $window.DragMove() } catch [InvalidOperationException] { }  # button already released on a fast click
+            if ([Math]::Abs($window.Left - $x0) + [Math]::Abs($window.Top - $y0) -gt 4) { return }
+        }
         if ($bubble.Tag) { Open-Session $bubble.Tag } else { New-Session }
     })
     [void]$panel.Children.Add($g)
@@ -337,13 +357,17 @@ function Update-Bubbles {
     if ($sig -ceq $script:drawn) { return }
     $script:drawn = $sig
     $panel.Children.Clear()
+    # Locked, "+" sits in the corner and sessions grow away from it, oldest nearest.
+    $plusFirst = $script:corner -like $(if ($script:direction -eq 'Horizontal') { '*left' } else { 'Top*' })
+    if ($plusFirst) { New-Bubble '+' '#374151' 'New session' $null $null $false }
+    elseif ($script:corner -ne 'Off') { [array]::Reverse($rows) }
     foreach ($r in $rows) {
         $say = @{ working = 'working'; needs = 'needs you'; idle = 'finished' }[$r.st]
         if ($r.unread) { $say += ', not read yet' }
         $c = $colors[[Convert]::ToInt32($r.s.sessionId.Substring(0, 2), 16) % $colors.Count]
         New-Bubble (Get-Initials $r.s.name) $c "$($r.s.name)`n$($r.s.cwd)`n$say" $r.st $r.s $r.unread
     }
-    New-Bubble '+' '#374151' 'New session' $null $null $false
+    if (-not $plusFirst) { New-Bubble '+' '#374151' 'New session' $null $null $false }
 }
 
 function Test-Looking($s) {
@@ -421,6 +445,26 @@ $panel = New-Object Windows.Controls.StackPanel
 $window.Content = $panel
 $window.Left = [Windows.SystemParameters]::WorkArea.Right - 76
 $window.Top = [Windows.SystemParameters]::WorkArea.Top + 80
+
+$corners = 'Off', 'Top left', 'Top right', 'Bottom left', 'Bottom right'
+$directions = 'Vertical', 'Horizontal'
+$settingsFile = "$env:LOCALAPPDATA\claude-bubbles.txt"   # corner|direction
+$script:corner, $script:direction = "$(Get-Content $settingsFile -ErrorAction SilentlyContinue)" -split '\|'
+if ($script:corner -notin $corners) { $script:corner = 'Off' }
+if ($script:direction -notin $directions) { $script:direction = 'Vertical' }
+# ponytail: corners are those of the main screen, add a screen choice if someone wants another
+function Set-Place {
+    if ($script:corner -ne 'Off') {
+        $window.Left, $window.Top = Get-CornerPosition $script:corner ([Windows.SystemParameters]::WorkArea) $window.ActualWidth $window.ActualHeight
+        return
+    }
+    # Unlocked, only keep a growing strip on the screens.
+    $sp = [Windows.SystemParameters]
+    $window.Left = [Math]::Max($sp::VirtualScreenLeft, [Math]::Min($window.Left, $sp::VirtualScreenLeft + $sp::VirtualScreenWidth - $window.ActualWidth))
+    $window.Top = [Math]::Max($sp::VirtualScreenTop, [Math]::Min($window.Top, $sp::VirtualScreenTop + $sp::VirtualScreenHeight - $window.ActualHeight))
+}
+$panel.Orientation = $script:direction
+$window.Add_SizeChanged({ Set-Place })
 $window.Add_SourceInitialized({
     $script:hwnd = (New-Object Windows.Interop.WindowInteropHelper $window).Handle
     # NOACTIVATE + TOOLWINDOW: clicking a bubble must not steal focus, or the pane toggle cannot tell what was in front
@@ -440,12 +484,32 @@ $tray.Icon = [Drawing.Icon]::FromHandle($bmp.GetHicon())
 $tray.Text = 'Claude bubbles'
 $tray.Visible = $true
 $tray.ContextMenuStrip = New-Object Windows.Forms.ContextMenuStrip
+function Add-Choice($title, $options, $current, $onPick) {
+    $menu = New-Object Windows.Forms.ToolStripMenuItem $title
+    foreach ($o in $options) {
+        $item = $menu.DropDownItems.Add($o, $null, $onPick)
+        $item.Checked = $o -eq $current
+    }
+    [void]$tray.ContextMenuStrip.Items.Add($menu)
+}
+$pick = {
+    param($item)
+    if ($item.Text -in $corners) { $script:corner = $item.Text } else { $script:direction = $item.Text }
+    foreach ($i in $item.Owner.Items) { $i.Checked = $i -eq $item }
+    $panel.Orientation = $script:direction
+    $script:drawn = $null; Update-Bubbles   # the order depends on the corner
+    Set-Place
+    try { Set-Content $settingsFile "$($script:corner)|$($script:direction)" } catch { $tray.ShowBalloonTip(5000, 'Could not save the position', $_.Exception.Message, 'Error') }
+}
+Add-Choice 'Lock position' $corners $script:corner $pick
+Add-Choice 'Direction' $directions $script:direction $pick
 [void]$tray.ContextMenuStrip.Items.Add('Quit (sessions keep running)', $null, { $window.Close() })
 $tray.Add_BalloonTipClicked({ if ($script:alerted) { Open-Session $script:alerted } })
 
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromSeconds(3)
 $poll = {
+    if ($script:corner -ne 'Off') { Set-Place }   # follows a moved taskbar or a new resolution
     if ($script:proc) {
         if (-not $script:read.IsCompleted) {
             if (((Get-Date) - $script:proc.StartTime).TotalSeconds -gt 30) { $script:proc.Kill() }
