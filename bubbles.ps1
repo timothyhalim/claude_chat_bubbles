@@ -344,6 +344,7 @@ function New-Bubble($text, $fill, $label, $state, $tag, $isUnread) {
         }
         if ($bubble.Tag) { Open-Session $bubble.Tag } else { New-Session }
     })
+    if (-not $tag) { $g.Add_MouseRightButtonUp({ Open-Menu }) }
     [void]$panel.Children.Add($g)
 }
 
@@ -359,7 +360,7 @@ function Update-Bubbles {
     $panel.Children.Clear()
     # Locked, "+" sits in the corner and sessions grow away from it, oldest nearest.
     $plusFirst = $script:corner -like $(if ($script:direction -eq 'Horizontal') { '*left' } else { 'Top*' })
-    if ($plusFirst) { New-Bubble '+' '#374151' 'New session' $null $null $false }
+    if ($plusFirst) { New-Bubble '+' '#374151' "New session`nRight-click for options" $null $null $false }
     elseif ($script:corner -ne 'Off') { [array]::Reverse($rows) }
     foreach ($r in $rows) {
         $say = @{ working = 'working'; needs = 'needs you'; idle = 'finished' }[$r.st]
@@ -367,7 +368,7 @@ function Update-Bubbles {
         $c = $colors[[Convert]::ToInt32($r.s.sessionId.Substring(0, 2), 16) % $colors.Count]
         New-Bubble (Get-Initials $r.s.name) $c "$($r.s.name)`n$($r.s.cwd)`n$say" $r.st $r.s $r.unread
     }
-    if (-not $plusFirst) { New-Bubble '+' '#374151' 'New session' $null $null $false }
+    if (-not $plusFirst) { New-Bubble '+' '#374151' "New session`nRight-click for options" $null $null $false }
 }
 
 function Test-Looking($s) {
@@ -471,6 +472,63 @@ $window.Add_SourceInitialized({
     [void][CB.Win]::SetWindowLong($script:hwnd, -20, ([CB.Win]::GetWindowLong($script:hwnd, -20) -bor 0x08000080))
 })
 
+# One menu for the "+" bubble and the tray icon.
+[xml]$menuXaml = @'
+<ContextMenu xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Placement="MousePoint" Foreground="White" FontSize="13" MinWidth="170">
+  <ContextMenu.Template><ControlTemplate TargetType="ContextMenu">
+    <Border Background="#374151" CornerRadius="14" Padding="6"><StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/></Border>
+  </ControlTemplate></ContextMenu.Template>
+  <ContextMenu.Resources><Style TargetType="MenuItem">
+    <Setter Property="Foreground" Value="White"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+      <Border x:Name="Row" Background="Transparent" CornerRadius="9" Padding="10,5"><DockPanel>
+        <Border x:Name="Tick" DockPanel.Dock="Right" Width="16" Height="16" CornerRadius="8" Background="#2E9E5B" Visibility="Hidden">
+          <TextBlock Text="&#x2713;" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+      </DockPanel></Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#5B6678"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="#C3C9D3"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="1" Margin="10,5" Background="#5B6678"/></ControlTemplate></Setter.Value></Setter></Style>
+  </ContextMenu.Resources>
+</ContextMenu>
+'@
+$menu = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $menuXaml))
+function Add-MenuItem($text, $onClick) {
+    $item = New-Object Windows.Controls.MenuItem -Property @{ Header = $text; IsEnabled = [bool]$onClick }
+    if ($onClick) { $item.Add_Click($onClick) }
+    [void]$menu.Items.Add($item)
+}
+$pick = {
+    param($item)
+    if ($item.Header -in $corners) { $script:corner = $item.Header } else { $script:direction = $item.Header }
+    $panel.Orientation = $script:direction
+    $script:drawn = $null; Update-Bubbles   # the order depends on the corner
+    Set-Place
+    try { Set-Content $settingsFile "$($script:corner)|$($script:direction)" } catch { $tray.ShowBalloonTip(5000, 'Could not save the position', $_.Exception.Message, 'Error') }
+}
+Add-MenuItem 'Lock position'
+foreach ($c in $corners) { Add-MenuItem $c $pick }
+Add-MenuItem 'Direction'
+foreach ($d in $directions) { Add-MenuItem $d $pick }
+[void]$menu.Items.Add((New-Object Windows.Controls.Separator))
+Add-MenuItem 'Quit (sessions keep running)' { $window.Close() }
+function Open-Menu {
+    foreach ($i in $menu.Items) { if ($i -is [Windows.Controls.MenuItem]) { $i.IsChecked = $i.Header -in $script:corner, $script:direction } }
+    # The menu only closes on a click elsewhere if this app is in front, so take the front and give it back after.
+    $script:front = [CB.Win]::GetForegroundWindow()
+    [void][CB.Win]::SetForegroundWindow($script:hwnd)
+    $menu.PlacementTarget = $window
+    $menu.IsOpen = $true
+}
+$menu.Add_Closed({ if ([CB.Win]::GetForegroundWindow() -eq $script:hwnd) { [void][CB.Win]::SetForegroundWindow($script:front) } })
+
 $tray = New-Object Windows.Forms.NotifyIcon
 # The Claude Code robot, one string per pixel row; each cell is 2x4 px on a 32x32 icon.
 $robot = '..XXXXXXXXXXXX..', '..XX.XXXXXX.XX..', 'XXXXXXXXXXXXXXXX', '..XXXXXXXXXXXX..', '...X.X....X.X...'
@@ -483,27 +541,7 @@ for ($y = 0; $y -lt $robot.Count; $y++) {
 $tray.Icon = [Drawing.Icon]::FromHandle($bmp.GetHicon())
 $tray.Text = 'Claude bubbles'
 $tray.Visible = $true
-$tray.ContextMenuStrip = New-Object Windows.Forms.ContextMenuStrip
-function Add-Choice($title, $options, $current, $onPick) {
-    $menu = New-Object Windows.Forms.ToolStripMenuItem $title
-    foreach ($o in $options) {
-        $item = $menu.DropDownItems.Add($o, $null, $onPick)
-        $item.Checked = $o -eq $current
-    }
-    [void]$tray.ContextMenuStrip.Items.Add($menu)
-}
-$pick = {
-    param($item)
-    if ($item.Text -in $corners) { $script:corner = $item.Text } else { $script:direction = $item.Text }
-    foreach ($i in $item.Owner.Items) { $i.Checked = $i -eq $item }
-    $panel.Orientation = $script:direction
-    $script:drawn = $null; Update-Bubbles   # the order depends on the corner
-    Set-Place
-    try { Set-Content $settingsFile "$($script:corner)|$($script:direction)" } catch { $tray.ShowBalloonTip(5000, 'Could not save the position', $_.Exception.Message, 'Error') }
-}
-Add-Choice 'Lock position' $corners $script:corner $pick
-Add-Choice 'Direction' $directions $script:direction $pick
-[void]$tray.ContextMenuStrip.Items.Add('Quit (sessions keep running)', $null, { $window.Close() })
+$tray.Add_MouseUp({ param($icon, $e) if ($e.Button -eq 'Right') { Open-Menu } })
 $tray.Add_BalloonTipClicked({ if ($script:alerted) { Open-Session $script:alerted } })
 
 $timer = New-Object Windows.Threading.DispatcherTimer
